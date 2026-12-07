@@ -224,3 +224,14 @@ test('stale unclaimed tasks (any kind) expire after 30 days and stop counting', 
   assert.equal(rows[0].status, 'failed');
   assert.equal(rows[1].status, 'pending');
 });
+
+test('cron expiry also closes claimed tasks whose lease ran out a day ago and were never re-claimed', async () => {
+  const db = memDb();
+  await post(db, 'ping');
+  await claimTask(db, 'muse', T0, 600);
+  assert.equal(await purgeOld(db, later(3600)), 0); // lease only just expired: left for the next claim
+  await purgeOld(db, later(2 * 86400));
+  const row = (await db.all<{ status: string; result: string }>('SELECT status, result FROM tasks'))[0];
+  assert.equal(row.status, 'failed');
+  assert.equal(row.result, 'lease expired');
+});

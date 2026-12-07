@@ -114,3 +114,9 @@ test('body size: oversized request is refused before parsing', async () => {
   const r = await handle(new Request('https://x.test/mcp', { method: 'POST', headers: { authorization: `Bearer ${CLAUDE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'a'.repeat(70000) }) }), e, T0);
   assert.equal(r.status, 413);
 });
+
+test('body size is measured in bytes (multi-byte text counts fully)', async () => {
+  const e = env();
+  const r = await handle(new Request('https://x.test/mcp', { method: 'POST', headers: { authorization: `Bearer ${CLAUDE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: '測'.repeat(25000) }) }), e, T0);
+  assert.equal(r.status, 413); // 25000 chars = 75000 bytes
+});

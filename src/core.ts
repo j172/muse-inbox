@@ -113,12 +113,14 @@ export async function expireStale(db: Db, now: Date): Promise<number> {
   const nowIso = now.toISOString();
   const note = new Date(now.getTime() - STALE_NOTE_DAYS * 86400000).toISOString();
   const any = new Date(now.getTime() - STALE_PENDING_DAYS * 86400000).toISOString();
-  return (
-    await db.run(
-      "UPDATE tasks SET status = 'failed', result = 'expired unclaimed', completed_at = ? WHERE status = 'pending' AND ((kind IN ('note','report') AND created_at < ?) OR created_at < ?)",
-      [nowIso, note, any],
-    )
-  ).changes;
+  const stuck = new Date(now.getTime() - 86400000).toISOString();
+  const a = await db.run(
+    "UPDATE tasks SET status = 'failed', result = 'expired unclaimed', completed_at = ? WHERE status = 'pending' AND ((kind IN ('note','report') AND created_at < ?) OR created_at < ?)",
+    [nowIso, note, any],
+  );
+  // A claimed task whose lease ran out a day ago and was never picked up again (e.g. nobody polls any more) is closed too.
+  const b = await db.run("UPDATE tasks SET status = 'failed', result = 'lease expired', completed_at = ? WHERE status = 'claimed' AND lease_until < ?", [nowIso, stuck]);
+  return a.changes + b.changes;
 }
 
 /** Take the oldest eligible task addressed to the caller (pending, or claimed with an expired lease). Each identity claims only its own mail (claude: muse's notes/reports). */

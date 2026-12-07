@@ -31,8 +31,9 @@ export async function handle(request: Request, env: Env, now = new Date()): Prom
 
   const declared = Number(request.headers.get('content-length') ?? 0);
   if (declared > MAX_BODY_BYTES) return new Response('payload too large', { status: 413 });
-  const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) return new Response('payload too large', { status: 413 });
+  const buf = await request.arrayBuffer(); // measured in bytes, also for chunked bodies without a content-length
+  if (buf.byteLength > MAX_BODY_BYTES) return new Response('payload too large', { status: 413 });
+  const raw = new TextDecoder().decode(buf);
   let rpc: unknown;
   try { rpc = JSON.parse(raw); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, 400); }
   if (Array.isArray(rpc) || typeof rpc !== 'object' || rpc === null) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'single JSON-RPC object expected' } }, 400);
