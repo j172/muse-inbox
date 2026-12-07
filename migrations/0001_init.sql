@@ -16,3 +16,4 @@ CREATE TABLE tasks (
 );
 CREATE UNIQUE INDEX tasks_dedupe ON tasks(from_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX tasks_claim ON tasks(to_id, status, not_before, id);
+CREATE INDEX tasks_from ON tasks(from_id, status);

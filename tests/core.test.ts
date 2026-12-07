@@ -39,10 +39,10 @@ test('permissions: recipients are fixed; muse posts only note/report to claude; 
   assert.equal((await postTask(db, 'muse', { to: 'claude', kind: 'note', payload: { text: 'hello' } }, T0)).ok, true);
 });
 
-test('permissions: claude cannot claim; only the addressee can complete or read', async () => {
+test('permissions: each identity gets only its own mail; only the addressee can complete or read', async () => {
   const db = memDb();
   const t = await post(db, 'ping');
-  assert.equal((await claimTask(db, 'claude', T0, 600)).ok, false);
+  assert.equal((await claimTask(db, 'claude', T0, 600) as { task: unknown }).task, null); // nothing is addressed to claude
   const c = await claimTask(db, 'muse', T0, 600);
   assert.equal(c.ok && c.task?.id, t.ok && t.task.id);
   assert.equal(!(await completeTask(db, 'claude', c.ok && c.task ? c.task.id : 0, 'x', 'done', T0)).ok, true);
@@ -178,4 +178,49 @@ test('purge: only finished tasks older than 30 days are deleted', async () => {
   assert.equal(await purgeOld(db, later(29 * 86400)), 0);
   assert.equal(await purgeOld(db, later(31 * 86400)), 1);
   assert.equal((await db.all('SELECT * FROM tasks')).length, 1);
+});
+
+test('fill_stop is one attempt on the server: an expired lease fails it, it is never re-issued (other kinds are)', async () => {
+  const db = memDb();
+  await post(db, 'fill_stop', { payload: TEMPLATE });
+  await post(db, 'read_check', { payload: TEMPLATE });
+  const c1 = await claimTask(db, 'muse', T0, 600);
+  assert.equal(c1.ok && c1.task?.kind, 'fill_stop');
+  const c2 = await claimTask(db, 'muse', later(601), 600);
+  assert.equal(c2.ok && c2.task?.kind, 'read_check'); // fill_stop skipped
+  const rows = await db.all<{ kind: string; status: string; result: string | null }>('SELECT kind, status, result FROM tasks ORDER BY id');
+  assert.equal(rows[0].status, 'failed');
+  assert.match(rows[0].result ?? '', /never re-issued/);
+  await post(db, 'ping');
+  const c3 = await claimTask(db, 'muse', later(5000), 600); // read_check lease also expired -> re-issued (attempt 2)
+  assert.equal(c3.ok && c3.task?.kind, 'read_check');
+  assert.equal(c3.ok && c3.task?.attempts, 2);
+});
+
+test('cap cannot stall: claude acknowledges muse notes; unclaimed notes expire after 7 days; far-future not_before is refused', async () => {
+  const db = memDb();
+  for (let i = 0; i < MAX_PENDING_PER_SENDER; i++) assert.equal((await post(db, 'note', { payload: { text: 'n' } }, 'muse')).ok, true);
+  assert.equal((await post(db, 'note', { payload: { text: 'n' } }, 'muse')).ok, false); // full
+  const c = await claimTask(db, 'claude', T0, 600); // claude can claim the notes addressed to it
+  assert.equal(c.ok && c.task?.kind, 'note');
+  assert.match(c.ok && c.task ? c.task.allowed_actions : '', /acknowledge/);
+  assert.equal((await completeTask(db, 'claude', c.ok && c.task ? c.task.id : 0, 'seen', 'done', T0)).ok, true);
+  assert.equal((await post(db, 'note', { payload: { text: 'n' } }, 'muse')).ok, true); // one slot freed
+  // the rest expire unclaimed after 7 days, so muse is never locked out
+  const r = await postTask(db, 'muse', { to: 'claude', kind: 'note', payload: { text: 'later' } }, later(8 * 86400));
+  assert.equal(r.ok, true);
+  const open = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE status IN ('pending','claimed')");
+  assert.equal(open[0].n, 1);
+  // not_before is limited to 30 days ahead, so a far-future task cannot occupy a slot forever
+  assert.equal((await post(db, 'ping', { not_before: '2027-12-08T10:00:00+08:00' })).ok, false);
+  assert.equal((await post(db, 'ping', { not_before: '2026-12-30T10:00:00+08:00' })).ok, true);
+});
+
+test('stale unclaimed tasks (any kind) expire after 30 days and stop counting', async () => {
+  const db = memDb();
+  await post(db, 'ping', { not_before: '2026-12-30T00:00:00Z' });
+  await postTask(db, 'claude', { to: 'muse', kind: 'ping' }, later(31 * 86400));
+  const rows = await db.all<{ status: string }>('SELECT status FROM tasks ORDER BY id');
+  assert.equal(rows[0].status, 'failed');
+  assert.equal(rows[1].status, 'pending');
 });

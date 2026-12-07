@@ -19,12 +19,18 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
 export async function parseTokens(secret: string | undefined): Promise<TokenTable | null> {
   if (!secret) return null;
   const table: TokenTable = [];
+  const seenNames = new Set<string>();
+  const seenTokens = new Set<string>();
   for (const part of secret.split(',')) {
     const i = part.indexOf(':');
     if (i < 0) continue;
     const name = part.slice(0, i).trim() as Identity;
     const token = part.slice(i + 1).trim();
     if (!NAMES.includes(name) || token.length < MIN_TOKEN) continue;
+    // A repeated identity or a token shared by two identities would let one identity act as the other: refuse the whole secret.
+    if (seenNames.has(name) || seenTokens.has(token)) return null;
+    seenNames.add(name);
+    seenTokens.add(token);
     table.push({ identity: name, digest: await sha256(token) });
   }
   return table.length === NAMES.length ? table : null;

@@ -9,6 +9,7 @@ interface Env {
   LEASE_SECONDS?: string;
 }
 
+const MAX_BODY_BYTES = 64 * 1024;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 let cache: { secret: string | undefined; table: TokenTable | null } | null = null;
@@ -28,8 +29,12 @@ export async function handle(request: Request, env: Env, now = new Date()): Prom
   const who = await identify(request.headers.get('authorization'), table);
   if (!who) return new Response(null, { status: 401 });
 
+  const declared = Number(request.headers.get('content-length') ?? 0);
+  if (declared > MAX_BODY_BYTES) return new Response('payload too large', { status: 413 });
+  const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES) return new Response('payload too large', { status: 413 });
   let rpc: unknown;
-  try { rpc = await request.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, 400); }
+  try { rpc = JSON.parse(raw); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, 400); }
   if (Array.isArray(rpc) || typeof rpc !== 'object' || rpc === null) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'single JSON-RPC object expected' } }, 400);
 
   const lease = Number(env.LEASE_SECONDS) > 0 ? Number(env.LEASE_SECONDS) : 600;

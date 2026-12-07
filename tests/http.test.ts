@@ -83,7 +83,7 @@ test('flow over HTTP: claude posts, muse claims and completes, claude reads the 
   assert.equal(refused.result!.isError, true);
   assert.equal(data(refused).error, 'kind_not_allowed');
   // claude cannot claim
-  assert.equal(data(await parse(await call(e, CLAUDE, tool('claim_task', {})))).error, 'forbidden');
+  assert.equal(data(await parse(await call(e, CLAUDE, tool('claim_task', {})))).task, null); // nothing is addressed to claude
   const claimed = data(await parse(await call(e, MUSE, tool('claim_task', {}))));
   assert.equal(claimed.task.id, posted.task.id);
   assert.match(claimed.task.allowed_actions, /Read and report only/);
@@ -98,4 +98,19 @@ test('mcp core: handleRpc rejects non-2.0 and missing method', async () => {
   const db = memDb();
   assert.ok(((await handleRpc(db, 'claude', { jsonrpc: '1.0', id: 1, method: 'ping' }, T0, 600)) as { error: unknown }).error);
   assert.ok(((await handleRpc(db, 'claude', { jsonrpc: '2.0', id: 1 }, T0, 600)) as { error: unknown }).error);
+});
+
+test('auth: duplicate identity or one token shared by both identities invalidates the secret (500)', async () => {
+  const other = 'x'.repeat(30);
+  for (const secret of [`claude:${CLAUDE},claude:${other},muse:${MUSE}`, `claude:${CLAUDE},muse:${CLAUDE}`, `claude:${CLAUDE},muse:${MUSE},muse:${other}`]) {
+    assert.equal(await parseTokens(secret), null, secret);
+    assert.equal((await call(env(secret), CLAUDE, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 500);
+  }
+  assert.ok(await parseTokens(TOKENS));
+});
+
+test('body size: oversized request is refused before parsing', async () => {
+  const e = env();
+  const r = await handle(new Request('https://x.test/mcp', { method: 'POST', headers: { authorization: `Bearer ${CLAUDE}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', pad: 'a'.repeat(70000) }) }), e, T0);
+  assert.equal(r.status, 413);
 });

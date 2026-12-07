@@ -16,9 +16,10 @@ Muse's connector calls show **no approval card**: whatever sits in the inbox run
 
 - **Server-side default-deny kind whitelist.** The `claude` token may post only `ping`, `read_check` and `fill_stop` (read and report; or fill a form and stop before submitting). Any other kind (`submit`, `post`, `save`, `delete`, `send`, `pay`, `change_setting`, unknown names) is rejected **before anything is stored**. Adding a kind is a code change with a test, never a runtime setting.
 - **Real-world approval stays with the human.** State-changing steps never go through the inbox: the human says "go ahead" in the Muse chat.
-- Per-identity permissions in code: `claude` may post to `muse` but cannot claim or complete; `muse` may claim and complete its own tasks and post only `note`/`report` back; Muse cannot queue work for itself.
+- Per-identity permissions in code: each identity claims and completes only mail addressed to itself. `claude` posts only the three whitelisted kinds to `muse` (and acknowledges the `note`/`report` mail it receives); `muse` posts only `note`/`report` back and cannot queue work for itself. A repeated identity or one token shared by two identities makes the whole `TOKENS` secret invalid (500), so one identity can never act as the other.
 - Credential-looking text (bearer strings, `password=...`, long opaque runs) is refused in payloads and results, so tokens never travel through tasks.
-- Stateless, idempotent, no runtime dependencies: dedupe key, lease with attempt cap (3 expired leases = failed), `complete_task` is a no-op the second time, `not_before`, per-sender pending cap, 30-day retention cron.
+- Stateless, idempotent, no runtime dependencies: dedupe key, lease with attempt cap (3 expired leases = failed), `complete_task` is a no-op the second time, `not_before` (at most 30 days ahead), per-sender open-task cap (unclaimed notes expire after 7 days, other unclaimed tasks after 30, so the cap cannot stall), 30-day retention cron.
+- `fill_stop` is enforced to **one attempt on the server**: if its lease expires it is failed, never re-issued.
 
 ## Tools
 
@@ -53,7 +54,7 @@ Tests: `npm test` (Node >= 22.23.4, real SQLite, no network), `npm run typecheck
 
 | Concern | What we do | What we do not claim |
 |---|---|---|
-| Claude (or anyone with the claude token) queues something destructive | Default-deny whitelist, enforced before storing | Muse's own browser actions on a whitelisted `fill_stop` task are Muse's behaviour; we cannot make it stop at the form, only tell it so and never queue a submit kind |
+| Claude (or anyone with the claude token) queues something destructive | Default-deny whitelist on the task **kind**, enforced before storing | Free-text fields (`goal`, `context`, `success_criteria`...) are read and acted on by Muse, and there is **no verb filter**: a `read_check` whose goal says "submit the form" is accepted. The kind whitelist limits what can be queued, not what the text asks. The real guard for any state change is the human saying "go ahead" in the Muse chat, plus Muse's own instructions (see the prompt in `docs/`) |
 | Token theft | Per-identity tokens compared by SHA-256 digest; wrong token = empty 401; tokens never logged or echoed; rotate with `wrangler secret put` | A leaked muse token can claim tasks and read results addressed to muse |
 | Secrets leaking through tasks | Credential-looking text rejected in payloads/results | Heuristic, not a guarantee |
 | Replays/double delivery | Dedupe key, leases, idempotent complete | A task can run twice if Muse is slower than the lease, so use read-only or fill-and-stop kinds |
@@ -83,7 +84,7 @@ Muse 的連接器呼叫**不會出現核准卡**：信箱裡有什麼就會被�
 
 ### 工具
 
-`post_task`、`claim_task`、`complete_task`、`get_task`、`list_tasks`，用法同上表。身分一律來自 Bearer 權杖，不來自參數。`read_check` 與 `fill_stop` 的內容必須有 `goal`、`site_account`、`forbidden`、`success_criteria`、`context`（非空字串）；`fill_stop` 強制 `max_attempts: 1`。
+`post_task`、`claim_task`、`complete_task`、`get_task`、`list_tasks`，用法同上表。身分一律來自 Bearer 權杖，不來自參數。`read_check` 與 `fill_stop` 的內容必須有 `goal`、`site_account`、`forbidden`、`success_criteria`、`context`（非空字串）；`fill_stop` 強制 `max_attempts: 1`，且伺服器端只允許一次嘗試（租約過期即失敗，不會重派）。
 
 ### 安裝（免費 Cloudflare 帳號，使用 workers.dev 網址，不需網域）
 
@@ -91,7 +92,7 @@ Muse 的連接器呼叫**不會出現核准卡**：信箱裡有什麼就會被�
 
 ### 威脅模型
 
-見上方表格：我們保證「claude 權杖永遠無法排入改變狀態的種類」，不保證 Muse 自身瀏覽器行為；洩漏的 muse 權杖可領取並讀取送給 muse 的任務；憑證偵測為啟發式；租約過期可能重複執行，所以只允許唯讀或填到送出前為止的種類。
+見上方表格：我們保證「claude 權杖永遠無法排入改變狀態的**種類**」，但自由文字欄位（`goal`、`context`、`success_criteria` 等）由 Muse 閱讀並執行，**沒有動詞過濾**：goal 寫「送出表單」的 `read_check` 也會被接受；真正的把關是人在 Muse 對話中說「可以」，以及 Muse 自己的指示（見 `docs/` 的提示）。我們也不保證 Muse 自身瀏覽器行為；洩漏的 muse 權杖可領取並讀取送給 muse 的任務；憑證偵測為啟發式；租約過期可能重複執行，所以只允許唯讀或填到送出前為止的種類。
 
 ### 授權
 

@@ -6,6 +6,9 @@ export const MAX_PENDING_PER_SENDER = 100;
 export const MAX_ATTEMPTS = 3;
 export const RETENTION_DAYS = 30;
 export const MAX_RESULT_CHARS = 8000;
+export const MAX_NOT_BEFORE_DAYS = 30;
+export const STALE_PENDING_DAYS = 30;
+export const STALE_NOTE_DAYS = 7;
 
 export interface TaskRow {
   id: number;
@@ -77,8 +80,11 @@ export async function postTask(db: Db, who: Identity, a: PostArgs, now: Date): P
   let notBefore: string | null = null;
   if (a.not_before !== undefined && a.not_before !== null) {
     if (typeof a.not_before !== 'string' || !NOT_BEFORE.test(a.not_before) || Number.isNaN(Date.parse(a.not_before))) return fail('bad_not_before', 'ISO time with offset, e.g. 2026-12-09T09:00:00+08:00');
-    notBefore = new Date(a.not_before).toISOString();
+    const at = new Date(a.not_before);
+    if (at.getTime() > now.getTime() + MAX_NOT_BEFORE_DAYS * 86400000) return fail('bad_not_before', `not more than ${MAX_NOT_BEFORE_DAYS} days ahead`);
+    notBefore = at.toISOString();
   }
+  await expireStale(db, now); // self-healing: stale open tasks stop counting against the cap even if the cron has not run
 
   if (key) {
     const ex = await db.all<TaskRow>('SELECT * FROM tasks WHERE from_id = ? AND dedupe_key = ?', [who, key]);
@@ -102,10 +108,27 @@ export async function postTask(db: Db, who: Identity, a: PostArgs, now: Date): P
   }
 }
 
-/** Take the oldest eligible task addressed to the caller (pending, or claimed with an expired lease). Only muse claims. */
-export async function claimTask(db: Db, who: Identity, now: Date, leaseSeconds: number): Promise<Ok<{ task: (ReturnType<typeof view> & { allowed_actions: string }) | null }> | Fail> {
-  if (who !== 'muse') return fail('forbidden', 'only muse may claim tasks');
+/** Open tasks that nobody picked up stop counting: notes/reports after 7 days, anything else after 30 days. */
+export async function expireStale(db: Db, now: Date): Promise<number> {
   const nowIso = now.toISOString();
+  const note = new Date(now.getTime() - STALE_NOTE_DAYS * 86400000).toISOString();
+  const any = new Date(now.getTime() - STALE_PENDING_DAYS * 86400000).toISOString();
+  return (
+    await db.run(
+      "UPDATE tasks SET status = 'failed', result = 'expired unclaimed', completed_at = ? WHERE status = 'pending' AND ((kind IN ('note','report') AND created_at < ?) OR created_at < ?)",
+      [nowIso, note, any],
+    )
+  ).changes;
+}
+
+/** Take the oldest eligible task addressed to the caller (pending, or claimed with an expired lease). Each identity claims only its own mail (claude: muse's notes/reports). */
+export async function claimTask(db: Db, who: Identity, now: Date, leaseSeconds: number): Promise<Ok<{ task: (ReturnType<typeof view> & { allowed_actions: string }) | null }> | Fail> {
+  const nowIso = now.toISOString();
+  // fill_stop is server-enforced to ONE attempt: when its lease expires it is failed, never re-issued (it may already have partly run).
+  await db.run(
+    "UPDATE tasks SET status = 'failed', result = 'lease expired; fill_stop is never re-issued', completed_at = ? WHERE to_id = ? AND status = 'claimed' AND lease_until <= ? AND kind = 'fill_stop'",
+    [nowIso, who, nowIso],
+  );
   // A task whose lease expired MAX_ATTEMPTS times is failed instead of looping forever.
   await db.run(
     "UPDATE tasks SET status = 'failed', result = ?, completed_at = ? WHERE to_id = ? AND status = 'claimed' AND lease_until <= ? AND attempts >= ?",
@@ -120,7 +143,8 @@ export async function claimTask(db: Db, who: Identity, now: Date, leaseSeconds: 
   );
   if (!r[0]) return { ok: true, task: null };
   const spec = kindsFor(otherParty(who))[r[0].kind];
-  return { ok: true, task: { ...view(r[0]), allowed_actions: spec?.allowed ?? 'Kind is not on the whitelist: complete_task with status "failed" and result "kind not allowed". Do nothing else.' } };
+  const allowed = spec ? spec.allowed || 'Read it and acknowledge with complete_task. Nothing else.' : 'Kind is not on the whitelist: complete_task with status "failed" and result "kind not allowed". Do nothing else.';
+  return { ok: true, task: { ...view(r[0]), allowed_actions: allowed } };
 }
 
 /** Only the addressee. Completing a finished task is a no-op that returns the stored outcome. */
@@ -165,6 +189,7 @@ export async function listTasks(db: Db, who: Identity, status: unknown, limit: u
 }
 
 export async function purgeOld(db: Db, now: Date): Promise<number> {
+  await expireStale(db, now);
   const cutoff = new Date(now.getTime() - RETENTION_DAYS * 86400000).toISOString();
   return (await db.run("DELETE FROM tasks WHERE status IN ('done','failed') AND completed_at < ?", [cutoff])).changes;
 }
