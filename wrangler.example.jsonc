@@ -1,0 +1,11 @@
+{
+  // Copy to wrangler.local.jsonc (untracked) and fill in your own values. Free *.workers.dev URL, no custom domain / DNS change needed.
+  // Endpoint after deploy: https://muse-inbox.<your-account-subdomain>.workers.dev/mcp
+  "name": "muse-inbox",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "vars": { "LEASE_SECONDS": "600" },
+  "d1_databases": [{ "binding": "DB", "database_name": "muse-inbox", "database_id": "YOUR_D1_DATABASE_ID", "migrations_dir": "migrations" }],
+  "triggers": { "crons": ["17 19 * * *"] }
+}

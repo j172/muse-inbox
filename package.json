@@ -1,0 +1,21 @@
+{
+  "name": "muse-inbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Task inbox for Meta Muse: Cloudflare Worker + D1, MCP over HTTPS, server-side default-deny kind whitelist",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev --config wrangler.local.jsonc --port 8788",
+    "deploy": "wrangler deploy --config wrangler.local.jsonc"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3",
+    "wrangler": "^4"
+  }
+}
