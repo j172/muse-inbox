@@ -6,7 +6,7 @@
 
 請幫我建立一個自訂連接器 `muse-inbox`，連到 MCP 伺服器 `https://<HOST>/mcp`。每個請求都要帶標頭 `Authorization: Bearer <muse 權杖>`（權杖請用安全憑證流程向我取得，不要顯示在對話裡）。
 
-接著建立一個每 5 分鐘執行一次的排程，規則如下：
+接著建立一個每 3 分鐘執行一次的排程，規則如下：
 
 1. 呼叫 `claim_task`。如果 `task` 是 null，安靜結束，不要回報。
 2. 只接受這三種 `kind`：`ping`、`read_check`、`fill_stop`。其他任何 kind，立刻呼叫 `complete_task(id, status="failed", result="kind not allowed")`，並且不要執行。
