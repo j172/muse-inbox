@@ -1,3 +1,5 @@
+> **Moved.** This project now lives in [j172/agent-tools/muse-inbox](https://github.com/j172/agent-tools/tree/main/muse-inbox), with its full history. This repository is archived and read-only.
+
 # muse-inbox
 
 English | [繁體中文](#繁體中文)
